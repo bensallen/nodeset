@@ -267,6 +267,22 @@ func Test_parseRange(t *testing.T) {
 			want: []string{"01", "001", "02", "002", "003", "004"},
 		},
 		{
+			name:    "Two dashes",
+			args:    args{rangeStr: "[0--]"},
+			want:    []string{},
+			wantErr: true,
+		},
+		{
+			name: "Padded single values",
+			args: args{rangeStr: "[02,004,1]"},
+			want: []string{"1", "02", "004"},
+		},
+		{
+			name: "Mixed padded single and range",
+			args: args{rangeStr: "[01-02,001-004]"},
+			want: []string{"01", "001", "02", "002", "003", "004"},
+		},
+		{
 			name:    "Missing brackets",
 			args:    args{rangeStr: "1"},
 			want:    []string{},
@@ -391,6 +407,11 @@ func Test_parseStep(t *testing.T) {
 			want:    "",
 			wantErr: true,
 		},
+		{
+			name:    "Zero step error",
+			args:    args{rangeStr: "1-2/0"},
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -406,5 +427,12 @@ func Test_parseStep(t *testing.T) {
 				t.Errorf("parseStep() got1 = %v, want %v", got1, tt.want1)
 			}
 		})
+	}
+}
+
+func TestExpandTooMany(t *testing.T) {
+	err := Expand("x[0-9999]y[0-9999]", func(string) error { return nil })
+	if err == nil {
+		t.Fatal("no error")
 	}
 }

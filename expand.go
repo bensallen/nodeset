@@ -8,36 +8,31 @@ import (
 	"strings"
 )
 
+// MaxNodes limits how many nodes one pattern may expand to, so a typo like
+// node[0-70000000000] fails instead of exhausting memory.
+var MaxNodes = 1 << 24
+
 // SplitOnComma will split the input string on commas except for when within square brackets.
 // Used for pre-processing input strings for Expand when such input has multiple node patterns
 // seperated by comma like 'node[1-2],node[5-6]'
 func SplitOnComma(s string) []string {
 	var result []string
-	var buffer strings.Builder
 	inBrackets := 0
-
-	for _, char := range s {
-		switch char {
+	start := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
 		case '[':
 			inBrackets++
-			buffer.WriteRune(char)
 		case ']':
 			inBrackets--
-			buffer.WriteRune(char)
 		case ',':
-			if inBrackets > 0 {
-				buffer.WriteRune(char)
-			} else {
-				result = append(result, buffer.String())
-				buffer.Reset()
+			if inBrackets <= 0 {
+				result = append(result, s[start:i])
+				start = i + 1
 			}
-		default:
-			buffer.WriteRune(char)
 		}
 	}
-
-	result = append(result, buffer.String())
-	return result
+	return append(result, s[start:])
 }
 
 // Expand takes a node set pattern like 'node[1-2]', and a function
@@ -61,24 +56,105 @@ func Expand(pattern string, iter func(s string) error) error {
 	if err != nil {
 		return err
 	}
+	if _, err := expansionSize(pattern, ranges); err != nil {
+		return err
+	}
 
-	// ix holds the current index into each dimension's value slice. A single
-	// strings.Builder is reused across iterations to avoid per-node slice and
-	// string allocations in the Cartesian walk.
+	// ix holds the current index into each dimension's value slice. One
+	// byte buffer is reused, so each node costs a single allocation.
 	ix := make([]int, len(ranges))
-	var b strings.Builder
-
+	var b []byte
 	for ix[0] < len(ranges[0]) {
-		b.Reset()
+		b = b[:0]
 		for j, k := range ix {
-			b.WriteString(ranges[j][k])
+			b = append(b, ranges[j][k]...)
 		}
-		if err := iter(b.String()); err != nil {
+		if err := iter(string(b)); err != nil {
 			return err
 		}
 		nextIndex(ix, ranges)
 	}
 	return nil
+}
+
+// expandAppend appends the expansion of pattern to acc. All the new names
+// share one backing string, so the expansion costs two allocations plus any
+// growth of acc. sorted reports whether the new names are in Compare order.
+func expandAppend(acc []string, pattern string) (_ []string, sorted bool, err error) {
+	ranges, err := splitInput(pattern)
+	if err != nil {
+		return acc, false, err
+	}
+	sorted = inCompareOrder(ranges)
+	count, err := expansionSize(pattern, ranges)
+	if err != nil {
+		return acc, false, err
+	}
+	size := 0
+	for _, r := range ranges {
+		n := 0
+		for _, v := range r {
+			n += len(v)
+		}
+		size += n * (count / len(r))
+	}
+	var b strings.Builder
+	b.Grow(size)
+	ends := make([]int, 0, count)
+	ix := make([]int, len(ranges))
+	for ix[0] < len(ranges[0]) {
+		for j, k := range ix {
+			b.WriteString(ranges[j][k])
+		}
+		ends = append(ends, b.Len())
+		nextIndex(ix, ranges)
+	}
+	all := b.String()
+	if cap(acc)-len(acc) < count {
+		acc = slices.Grow(acc, max(count, cap(acc)))
+	}
+	start := 0
+	for _, e := range ends {
+		acc = append(acc, all[start:e])
+		start = e
+	}
+	return acc, sorted, nil
+}
+
+// expansionSize returns how many names ranges expand to, failing above
+// MaxNodes.
+func expansionSize(pattern string, ranges [][]string) (int, error) {
+	count := 1
+	for _, r := range ranges {
+		if len(r) > MaxNodes/count {
+			return 0, fmt.Errorf("pattern %s, expands to more than %d nodes", pattern, MaxNodes)
+		}
+		count *= len(r)
+	}
+	return count, nil
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// inCompareOrder reports whether the Cartesian walk of ranges yields names
+// in Compare order. That holds when each dimension's values never shrink in
+// width, so value order is (width, value) order, and no two dimensions join
+// into one digit run.
+func inCompareOrder(ranges [][]string) bool {
+	for j, r := range ranges {
+		for k := 1; k < len(r); k++ {
+			if len(r[k]) < len(r[k-1]) {
+				return false
+			}
+		}
+		if j > 0 {
+			prev := ranges[j-1][0]
+			if prev != "" && r[0] != "" && isDigit(prev[len(prev)-1]) && isDigit(r[0][0]) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // nextIndex advances ix to the next Cartesian combination, incrementing the
@@ -165,7 +241,11 @@ func parseRange(rangeStr string) ([]string, error) {
 			if err != nil {
 				return []string{}, fmt.Errorf("range [%s], contains a single value that is not an integer", index)
 			}
-			values = append(values, value{v: val})
+			var padding int
+			if len(rangeSplit[0]) > 1 && rangeSplit[0][0] == '0' {
+				padding = len(rangeSplit[0])
+			}
+			values = append(values, value{v: val, padding: padding})
 		} else if len(rangeSplit) == 2 {
 			start, err := strconv.ParseUint(rangeSplit[0], 10, 64)
 			if err != nil {
@@ -197,6 +277,9 @@ func parseRange(rangeStr string) ([]string, error) {
 			if step == 0 {
 				step = 1
 			}
+			if (end-start)/step >= uint64(MaxNodes-len(values)) {
+				return []string{}, fmt.Errorf("range [%s], has more than %d values", index, MaxNodes)
+			}
 
 			// Preallocate for this segment's values.
 			if cap(values)-len(values) < int((end-start)/step)+1 {
@@ -212,6 +295,8 @@ func parseRange(rangeStr string) ([]string, error) {
 					break
 				}
 			}
+		} else {
+			return []string{}, fmt.Errorf("range [%s], contains more than one '-'", index)
 		}
 	}
 
@@ -225,13 +310,24 @@ func parseRange(rangeStr string) ([]string, error) {
 	})
 
 	// Format the deduplicated values, padding once per value.
-	rangeValues := make([]string, len(values))
+	// All values share one backing string.
 	var b strings.Builder
 	var num [20]byte
+	if len(values) > 0 {
+		last := values[len(values)-1]
+		b.Grow(len(values) * max(len(strconv.AppendUint(num[:0], last.v, 10)), last.padding))
+	}
+	ends := make([]int, len(values))
 	for i, val := range values {
-		b.Reset()
 		writeUintPadded(&b, num[:], val.v, val.padding)
-		rangeValues[i] = b.String()
+		ends[i] = b.Len()
+	}
+	all := b.String()
+	rangeValues := make([]string, len(values))
+	start := 0
+	for i, e := range ends {
+		rangeValues[i] = all[start:e]
+		start = e
 	}
 	return rangeValues, nil
 }
@@ -257,6 +353,9 @@ func parseStep(rangeStr string) (string, uint64, error) {
 		step, err = strconv.ParseUint(stepSplit[1], 10, 64)
 		if err != nil {
 			return "", 0, fmt.Errorf("range [%s], contains a step that is not an integer", rangeStr)
+		}
+		if step == 0 {
+			return "", 0, fmt.Errorf("range [%s], contains a step of zero", rangeStr)
 		}
 	}
 	return stepSplit[0], step, nil
