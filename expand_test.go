@@ -436,3 +436,33 @@ func TestExpandTooMany(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+func Test_inCompareOrder(t *testing.T) {
+	tests := []struct {
+		pattern string
+		want    bool
+	}{
+		{"node1", true},
+		{"node[1-10]", true},
+		{"node[09-10]", true},
+		{"n[1-2]x[9-10]", true},
+		{"x100[8-9]", true},
+		{"x[1000-1015]c[0-7]s[0-7]b[0-7]n[0-7]", true},
+		{"x100[0-3]c[0-7]s[0-7]b[0-7]n[0-7]", true},
+		{"x1[0-1]00c0s[0-7]", true},
+		{"n[1-2]0[1-2]", false},
+		{"n[1-2][9-10]", false},
+		{"n[1-2]00[8-9]", false},
+		{"n[1-2]-[1-2]", true},
+		{"n[1-2]0-0[1-2]", true},
+	}
+	for _, tt := range tests {
+		ranges, err := splitInput(tt.pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := inCompareOrder(ranges); got != tt.want {
+			t.Errorf("inCompareOrder(%q) = %v, want %v", tt.pattern, got, tt.want)
+		}
+	}
+}

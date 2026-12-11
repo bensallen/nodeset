@@ -274,7 +274,7 @@ func TestParseGroupResolvedOnce(t *testing.T) {
 // FuzzParseUnion checks that Parse's sorted fast path agrees with sorting
 // the plain expansion.
 func FuzzParseUnion(f *testing.F) {
-	for _, s := range []string{"n[1-3],n[2-4]", "n[9-10],n[08-09]", "a1[1-2],a[11-12]", "n[1,01],x[2-3]y[1-10]", "r[1-2]n[1-2],r1n[3-4]", "a,b,a"} {
+	for _, s := range []string{"n[1-3],n[2-4]", "n[9-10],n[08-09]", "a1[1-2],a[11-12]", "n[1,01],x[2-3]y[1-10]", "r[1-2]n[1-2],r1n[3-4]", "a,b,a", "x100[0-3]c[0-1]n[8-10]", "x[1-2]00[8-9]", "n[1-2]0[1-2]", "n[8-10]0[1-2]x9"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, expr string) {

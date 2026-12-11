@@ -106,6 +106,17 @@ func BenchmarkParseCray64k(b *testing.B) {
 	}
 }
 
+// BenchmarkParseCabinet40k parses Cray names whose cabinet range follows
+// literal digits.
+func BenchmarkParseCabinet40k(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Parse("x100[0-9]c[0-7]s[0-7]b[0-7]n[0-7]"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // BenchmarkParseUnion64k parses many small unions, as in a group file.
 func BenchmarkParseUnion64k(b *testing.B) {
 	var parts []string

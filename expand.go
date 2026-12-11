@@ -137,22 +137,43 @@ func expansionSize(pattern string, ranges [][]string) (int, error) {
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // inCompareOrder reports whether the Cartesian walk of ranges yields names
-// in Compare order. That holds when each dimension's values never shrink in
-// width, so value order is (width, value) order, and no two dimensions join
-// into one digit run.
+// in Compare order. Compare doesn't see dimensions: it reads each run of
+// digits in a name as one number, compared by width and then value. Two
+// conditions make the walk match that order:
+//
+//   - Each dimension's values never shrink in width, so their order is
+//     (width, value) order.
+//   - Each digit run varies with at most one dimension. Adjacent dimensions
+//     that meet at digits are read as one number. That's fine when only one
+//     of them has more than one value: in x100[8-9] the constant "100"
+//     doesn't change the order of 1008 and 1009. Two varying dimensions
+//     don't work: n[1-2][9-10] walks as n19 n110 n29 n210, but Compare
+//     orders 19, 29, 110, 210.
+//
+// Range values are all digits, so only a literal with a non-digit ends a
+// digit run.
 func inCompareOrder(ranges [][]string) bool {
-	for j, r := range ranges {
+	varying, prevDigit := false, false
+	for _, r := range ranges {
 		for k := 1; k < len(r); k++ {
 			if len(r[k]) < len(r[k-1]) {
 				return false
 			}
 		}
-		if j > 0 {
-			prev := ranges[j-1][0]
-			if prev != "" && r[0] != "" && isDigit(prev[len(prev)-1]) && isDigit(r[0][0]) {
+		first := r[0]
+		if !prevDigit || !isDigit(first[0]) {
+			varying = false
+		}
+		if len(r) > 1 {
+			if varying {
 				return false
 			}
+			varying = true
 		}
+		if strings.IndexFunc(first, func(c rune) bool { return c < '0' || c > '9' }) >= 0 {
+			varying = false
+		}
+		prevDigit = isDigit(first[len(first)-1])
 	}
 	return true
 }
