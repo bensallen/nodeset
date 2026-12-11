@@ -2,6 +2,7 @@ package nodeset
 
 import (
 	"errors"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -294,4 +295,66 @@ func FuzzParseUnion(f *testing.F) {
 			t.Fatalf("Parse(%q) = %q, want %q", expr, s.Nodes(), want)
 		}
 	})
+}
+
+func TestSplit(t *testing.T) {
+	s := New("n1", "n2", "n3", "n4", "n5")
+	tests := []struct {
+		n    int
+		want [][]string
+	}{
+		{1, [][]string{{"n1", "n2", "n3", "n4", "n5"}}},
+		{2, [][]string{{"n1", "n2", "n3"}, {"n4", "n5"}}},
+		{3, [][]string{{"n1", "n2"}, {"n3", "n4"}, {"n5"}}},
+		{5, [][]string{{"n1"}, {"n2"}, {"n3"}, {"n4"}, {"n5"}}},
+		{9, [][]string{{"n1"}, {"n2"}, {"n3"}, {"n4"}, {"n5"}}},
+	}
+	for _, tt := range tests {
+		var got [][]string
+		for _, p := range s.Split(tt.n) {
+			got = append(got, p.Nodes())
+		}
+		if !slices.EqualFunc(got, tt.want, slices.Equal) {
+			t.Errorf("Split(%d) = %q, want %q", tt.n, got, tt.want)
+		}
+	}
+	if got := New().Split(3); len(got) != 0 {
+		t.Errorf("empty Split = %v", got)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("Split(0) did not panic")
+		}
+	}()
+	s.Split(0)
+}
+
+func TestPick(t *testing.T) {
+	s, _ := Parse("n[1-100]")
+	if s.Pick(100, nil) != s || s.Pick(200, nil) != s {
+		t.Error("Pick of all nodes should return s")
+	}
+	if got := s.Pick(0, nil); got.Len() != 0 {
+		t.Errorf("Pick(0) = %v", got)
+	}
+	r := rand.New(rand.NewPCG(1, 2))
+	seen := map[string]bool{}
+	for range 200 {
+		p := s.Pick(5, r)
+		if p.Len() != 5 || !slices.IsSortedFunc(p.nodes, Compare) {
+			t.Fatalf("Pick(5) = %v", p.nodes)
+		}
+		for n := range p.All() {
+			if !s.Contains(n) {
+				t.Fatalf("picked %q not in set", n)
+			}
+			seen[n] = true
+		}
+	}
+	if len(seen) < 90 {
+		t.Errorf("only %d distinct nodes picked", len(seen))
+	}
+	if got := s.Pick(3, nil); got.Len() != 3 {
+		t.Errorf("global Pick(3) = %v", got)
+	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"strconv"
 	"strings"
@@ -30,7 +31,10 @@ func (f opFlag) Set(s string) error {
 	return nil
 }
 
-var exit = os.Exit
+var (
+	exit     = os.Exit
+	pickRand *rand.Rand // nil uses the global source
+)
 
 func main() {
 	exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -42,12 +46,17 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 
 	var expand, fold, count bool
 	var expandSep, foldSep string
+	var split, pick int
 	var ops []op
 	fs.BoolVarP(&expand, "expand", "e", false, "expand node sets to node list")
-	fs.StringVarP(&expandSep, "expandSeperator", "S", " ", "deliminator for expanded node list")
+	fs.StringVarP(&expandSep, "separator", "S", " ", "separator between expanded nodes")
+	fs.StringVar(&expandSep, "expandSeperator", " ", "separator between expanded nodes")
+	_ = fs.MarkDeprecated("expandSeperator", "use --separator")
 	fs.BoolVarP(&fold, "fold", "f", false, "fold node list into nodeset")
-	fs.StringVarP(&foldSep, "foldSeperator", "s", ",", "deliminator for fold node list")
+	fs.StringVarP(&foldSep, "foldSeperator", "s", ",", "separator between folded nodesets")
 	fs.BoolVarP(&count, "count", "c", false, "print the number of nodes")
+	fs.IntVar(&split, "split", 1, "split the result into at most N sets, one per line")
+	fs.IntVar(&pick, "pick", 0, "pick N nodes at random")
 	fs.VarP(opFlag{nodeset.OpDifference, &ops}, "exclude", "x", "exclude nodes in nodeset")
 	fs.VarP(opFlag{nodeset.OpIntersection, &ops}, "intersection", "i", "keep only nodes also in nodeset")
 	fs.VarP(opFlag{nodeset.OpXor, &ops}, "xor", "X", "keep nodes in exactly one of the result and nodeset")
@@ -69,6 +78,10 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if split < 1 || pick < 0 {
+		fmt.Fprintln(stderr, "--split must be at least 1 and --pick at least 0.")
+		return 1
+	}
 	expandSep = unescape(expandSep)
 	foldSep = unescape(foldSep)
 
@@ -105,13 +118,18 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	switch {
-	case count:
-		fmt.Fprintln(stdout, set.Len())
-	case expand:
-		fmt.Fprintln(stdout, strings.Join(set.Nodes(), expandSep))
-	default:
-		fmt.Fprintln(stdout, strings.Join(nodeset.Fold(set.Nodes()), foldSep))
+	if pick > 0 {
+		set = set.Pick(pick, pickRand)
+	}
+	for _, part := range set.Split(split) {
+		switch {
+		case count:
+			fmt.Fprintln(stdout, part.Len())
+		case expand:
+			fmt.Fprintln(stdout, strings.Join(part.Nodes(), expandSep))
+		default:
+			fmt.Fprintln(stdout, strings.Join(nodeset.Fold(part.Nodes()), foldSep))
+		}
 	}
 	return 0
 }

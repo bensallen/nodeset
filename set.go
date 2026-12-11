@@ -2,6 +2,7 @@ package nodeset
 
 import (
 	"iter"
+	"math/rand/v2"
 	"slices"
 	"strings"
 )
@@ -265,4 +266,59 @@ func compareDigits(a, b string) int {
 			return c
 		}
 	}
+}
+
+// Split divides s into at most n sets, in order, whose sizes differ by at
+// most one. Earlier sets get the extra nodes. It panics if n < 1.
+func (s *Set) Split(n int) []*Set {
+	if n < 1 {
+		panic("nodeset: Split count must be at least 1")
+	}
+	n = min(n, len(s.nodes))
+	out := make([]*Set, 0, n)
+	size, extra := 0, 0
+	if n > 0 {
+		size, extra = len(s.nodes)/n, len(s.nodes)%n
+	}
+	start := 0
+	for i := range n {
+		end := start + size
+		if i < extra {
+			end++
+		}
+		out = append(out, &Set{nodes: s.nodes[start:end:end]})
+		start = end
+	}
+	return out
+}
+
+// Pick returns n nodes of s chosen at random, or s itself if it has n nodes
+// or fewer. A nil r uses the global random source.
+func (s *Set) Pick(n int, r *rand.Rand) *Set {
+	if n >= len(s.nodes) {
+		return s
+	}
+	intN := rand.IntN
+	if r != nil {
+		intN = r.IntN
+	}
+	// Floyd's algorithm: n distinct indices in O(n) time and space.
+	chosen := make(map[int]struct{}, n)
+	for j := len(s.nodes) - n; j < len(s.nodes); j++ {
+		k := intN(j + 1)
+		if _, ok := chosen[k]; ok {
+			k = j
+		}
+		chosen[k] = struct{}{}
+	}
+	idx := make([]int, 0, n)
+	for k := range chosen {
+		idx = append(idx, k)
+	}
+	slices.Sort(idx)
+	out := make([]string, len(idx))
+	for i, k := range idx {
+		out[i] = s.nodes[k]
+	}
+	return &Set{nodes: out}
 }

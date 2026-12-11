@@ -165,3 +165,19 @@ func BenchmarkSetContains64k(b *testing.B) {
 		x.Contains("x1007c3s4b5n6")
 	}
 }
+
+func BenchmarkSplit64k(b *testing.B) {
+	x, _ := Parse("node[0-65535]")
+	b.ReportAllocs()
+	for b.Loop() {
+		x.Split(64)
+	}
+}
+
+func BenchmarkPick64k(b *testing.B) {
+	x, _ := Parse("node[0-65535]")
+	b.ReportAllocs()
+	for b.Loop() {
+		x.Pick(100, nil)
+	}
+}
