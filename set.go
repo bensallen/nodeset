@@ -32,6 +32,14 @@ func (s *Set) Len() int { return len(s.nodes) }
 // Nodes returns the nodes of s in order.
 func (s *Set) Nodes() []string { return slices.Clone(s.nodes) }
 
+// At returns the node at index i, in order, and whether i is in range.
+func (s *Set) At(i int) (string, bool) {
+	if i < 0 || i >= len(s.nodes) {
+		return "", false
+	}
+	return s.nodes[i], true
+}
+
 // All iterates over the nodes of s in order.
 func (s *Set) All() iter.Seq[string] { return slices.Values(s.nodes) }
 

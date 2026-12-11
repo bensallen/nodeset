@@ -358,3 +358,27 @@ func TestPick(t *testing.T) {
 		t.Errorf("global Pick(3) = %v", got)
 	}
 }
+
+func TestAt(t *testing.T) {
+	s, _ := Parse("n[1-10]")
+	tests := []struct {
+		i      int
+		want   string
+		wantOK bool
+	}{
+		{i: 0, want: "n1", wantOK: true},
+		{i: 2, want: "n3", wantOK: true},
+		{i: 9, want: "n10", wantOK: true},
+		{i: 10},
+		{i: -1},
+	}
+	for _, tt := range tests {
+		got, ok := s.At(tt.i)
+		if got != tt.want || ok != tt.wantOK {
+			t.Errorf("At(%d) = %q, %v, want %q, %v", tt.i, got, ok, tt.want, tt.wantOK)
+		}
+	}
+	if _, ok := New().At(0); ok {
+		t.Error("At(0) on empty set ok")
+	}
+}
