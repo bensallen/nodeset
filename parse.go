@@ -27,7 +27,13 @@ type Resolver func(group string) (string, error)
 type Parser struct {
 	// Groups resolves @group operands.
 	Groups Resolver
+	// Limit caps the node names expanded from patterns and taken from
+	// @group references, summed over all operands. Zero or more than
+	// MaxNodes means MaxNodes.
+	Limit int
 }
+
+var errLimit = errors.New("limit")
 
 // Parse parses a nodeset expression without group support. See
 // Parser.Parse.
@@ -39,8 +45,11 @@ func Parse(expr string) (*Set, error) { return Parser{}.Parse(expr) }
 // Operators are ',' (union), '!' (difference), '&' (intersection), and '^'
 // (symmetric difference), applied left to right. Whitespace around operands
 // is ignored. The result is sorted with Compare and has no duplicates.
+//
+// The node names expanded from patterns and taken from @group references,
+// summed over all operands, may not exceed p.Limit.
 func (p Parser) Parse(expr string) (*Set, error) {
-	st := parseState{p: p}
+	st := parseState{p: p, left: p.limit()}
 	return st.parse(expr)
 }
 
@@ -48,6 +57,7 @@ type parseState struct {
 	p      Parser
 	stack  []string // groups being resolved, to detect cycles
 	groups map[string]*Set
+	left   int // names the parse may still expand
 }
 
 func (st *parseState) parse(expr string) (*Set, error) {
@@ -155,16 +165,38 @@ func (st *parseState) appendOperand(a *accum, operand string) error {
 		if err != nil {
 			return err
 		}
+		if err := st.spend(len(g.nodes)); err != nil {
+			return err
+		}
 		a.nodes = append(a.nodes, g.nodes...)
 		a.add(from, true)
 		return nil
 	}
-	nodes, sorted, err := expandAppend(a.nodes, operand)
+	nodes, sorted, err := expandAppend(a.nodes, operand, st.left)
+	if err == errLimit {
+		return st.spend(st.left + 1)
+	}
 	if err != nil {
 		return err
 	}
 	a.nodes = nodes
 	a.add(from, sorted)
+	st.left -= len(nodes) - from
+	return nil
+}
+
+func (p Parser) limit() int {
+	if p.Limit <= 0 || p.Limit > MaxNodes {
+		return MaxNodes
+	}
+	return p.Limit
+}
+
+func (st *parseState) spend(n int) error {
+	if n > st.left {
+		return fmt.Errorf("nodeset expands to more than %d nodes", st.p.limit())
+	}
+	st.left -= n
 	return nil
 }
 
@@ -196,7 +228,10 @@ func (st *parseState) group(name string) (*Set, error) {
 		return nil, fmt.Errorf("group @%s: %w", name, err)
 	}
 	st.stack = append(st.stack, name)
-	defer func() { st.stack = st.stack[:len(st.stack)-1] }()
+	// The group's expansion is bounded by what's left, but only references
+	// to it are charged.
+	left := st.left
+	defer func() { st.stack, st.left = st.stack[:len(st.stack)-1], left }()
 	s, err := st.parse(expr)
 	if err != nil {
 		return nil, fmt.Errorf("group @%s: %w", name, err)

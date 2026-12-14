@@ -2,6 +2,7 @@ package nodeset
 
 import (
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -250,6 +251,51 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestParseLimit(t *testing.T) {
+	defer func(n int) { MaxNodes = n }(MaxNodes)
+	MaxNodes = 100
+	groups := map[string]string{"g": "n[1-6]", "big": "n[1-12]", "nest": "@g,@g"}
+	resolve := func(g string) (string, error) { return groups[g], nil }
+	tests := []struct {
+		limit   int
+		expr    string
+		want    int
+		wantErr string
+	}{
+		{limit: 10, expr: "n[1-10]", want: 10},
+		{limit: 10, expr: "n[1-11]", wantErr: "more than 10 nodes"},
+		{limit: 10, expr: "n[1-5],m[1-5]", want: 10},
+		{limit: 10, expr: "n[1-5],m[1-6]", wantErr: "more than 10 nodes"},
+		{limit: 10, expr: "n[1-5],n[1-6]", wantErr: "more than 10 nodes"},
+		{limit: 10, expr: "n[1-6]!n[1-6]", wantErr: "more than 10 nodes"},
+		{limit: 10, expr: "n[1-6]&m[1-5]", wantErr: "more than 10 nodes"},
+		{limit: 10, expr: "@g", want: 6},
+		{limit: 10, expr: "@g,@g", wantErr: "more than 10 nodes"},
+		{limit: 12, expr: "@g,@g", want: 6},
+		{limit: 12, expr: "@nest", want: 6},
+		{limit: 10, expr: "@big", wantErr: "more than 10 nodes"},
+		{limit: 10, expr: "n[1-4],@big", wantErr: "more than 10 nodes"},
+		{limit: 0, expr: "n[1-100]", want: 100},
+		{limit: 0, expr: "n[1-101]", wantErr: "more than 100"},
+		{limit: 200, expr: "n[1-50],m[1-51]", wantErr: "more than 100 nodes"},
+		{limit: -1, expr: "n[1-100]", want: 100},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.limit, tt.expr), func(t *testing.T) {
+			s, err := Parser{Groups: resolve, Limit: tt.limit}.Parse(tt.expr)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || s.Len() != tt.want {
+				t.Fatalf("Len %v, err %v; want %d", s, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseNoResolver(t *testing.T) {
 	if _, err := Parse("@a"); err == nil || !strings.Contains(err.Error(), "no group resolver") {
 		t.Fatalf("err = %v", err)
@@ -293,6 +339,15 @@ func FuzzParseUnion(f *testing.F) {
 		}
 		if want := New(all...).Nodes(); !slices.Equal(s.Nodes(), want) {
 			t.Fatalf("Parse(%q) = %q, want %q", expr, s.Nodes(), want)
+		}
+		// A limit of the total expansion is enough; one less isn't.
+		if _, err := (Parser{Limit: len(all)}).Parse(expr); err != nil {
+			t.Fatalf("Parse(%q) with limit %d: %v", expr, len(all), err)
+		}
+		if len(all) > 1 {
+			if _, err := (Parser{Limit: len(all) - 1}).Parse(expr); err == nil {
+				t.Fatalf("Parse(%q) with limit %d succeeded", expr, len(all)-1)
+			}
 		}
 	})
 }
@@ -381,4 +436,39 @@ func TestAt(t *testing.T) {
 	if _, ok := New().At(0); ok {
 		t.Error("At(0) on empty set ok")
 	}
+}
+
+// FuzzParse checks any expression, with operators and groups, parses to a
+// sorted, unique set within the limit that survives a Fold round trip.
+func FuzzParse(f *testing.F) {
+	for _, s := range []string{"n[1-8]!n3,@login", "@all&n[2-4]^n9", "@nest,x[01-10/3]", "@loop", "n[1-5000]", "a[1-2]b[1-2],@g!@g", " n1 , n2 ", "n[9-10]0[1-2]"} {
+		f.Add(s)
+	}
+	groups := map[string]string{"login": "n[1-2]", "all": "n[1-10],@login", "nest": "@all!@login", "loop": "@loop", "g": "x[1-3]"}
+	p := Parser{Limit: 4096, Groups: func(g string) (string, error) {
+		if e, ok := groups[g]; ok {
+			return e, nil
+		}
+		return "", ErrUnknownGroup
+	}}
+	f.Fuzz(func(t *testing.T, expr string) {
+		s, err := p.Parse(expr)
+		if err != nil {
+			return
+		}
+		got := s.Nodes()
+		if len(got) > p.Limit {
+			t.Fatalf("Parse(%q) has %d nodes", expr, len(got))
+		}
+		if !slices.IsSortedFunc(got, Compare) || len(slices.Compact(slices.Clone(got))) != len(got) {
+			t.Fatalf("Parse(%q) not sorted and unique: %q", expr, got)
+		}
+		if len(got) == 0 {
+			return
+		}
+		back, err := Parse(s.String())
+		if err != nil || !slices.Equal(back.Nodes(), got) {
+			t.Fatalf("Parse(%q) = %q folds to %q, which parses to %v, %v", expr, got, s.String(), back, err)
+		}
+	})
 }

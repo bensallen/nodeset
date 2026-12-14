@@ -46,7 +46,7 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 
 	var expand, fold, count bool
 	var expandSep, foldSep string
-	var split, pick int
+	var split, pick, limit int
 	var ops []op
 	fs.BoolVarP(&expand, "expand", "e", false, "expand node sets to node list")
 	fs.StringVarP(&expandSep, "separator", "S", " ", "separator between expanded nodes")
@@ -57,6 +57,7 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	fs.BoolVarP(&count, "count", "c", false, "print the number of nodes")
 	fs.IntVar(&split, "split", 1, "split the result into at most N sets, one per line")
 	fs.IntVar(&pick, "pick", 0, "pick N nodes at random")
+	fs.IntVar(&limit, "limit", 0, fmt.Sprintf("fail if the nodesets expand to more than N nodes (default and max %d)", nodeset.MaxNodes))
 	fs.VarP(opFlag{nodeset.OpDifference, &ops}, "exclude", "x", "exclude nodes in nodeset")
 	fs.VarP(opFlag{nodeset.OpIntersection, &ops}, "intersection", "i", "keep only nodes also in nodeset")
 	fs.VarP(opFlag{nodeset.OpXor, &ops}, "xor", "X", "keep nodes in exactly one of the result and nodeset")
@@ -78,8 +79,8 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	if split < 1 || pick < 0 {
-		fmt.Fprintln(stderr, "--split must be at least 1 and --pick at least 0.")
+	if split < 1 || pick < 0 || limit < 0 {
+		fmt.Fprintln(stderr, "--split must be at least 1, --pick and --limit at least 0.")
 		return 1
 	}
 	expandSep = unescape(expandSep)
@@ -112,7 +113,7 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		expr.WriteByte(o.kind)
 		expr.WriteString(o.expr)
 	}
-	set, err := nodeset.Parse(expr.String())
+	set, err := nodeset.Parser{Limit: limit}.Parse(expr.String())
 	if err != nil {
 		fmt.Fprintf(stderr, "Error parsing nodeset: %v\n", err)
 		return 1

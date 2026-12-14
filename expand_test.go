@@ -1,8 +1,11 @@
 package nodeset
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -267,6 +270,21 @@ func Test_parseRange(t *testing.T) {
 			want: []string{"01", "001", "02", "002", "003", "004"},
 		},
 		{
+			name: "Repeated padded value around an unpadded one",
+			args: args{rangeStr: "[01,1,01]"},
+			want: []string{"1", "01"},
+		},
+		{
+			name: "Padded range overlapping an unpadded value of full width",
+			args: args{rangeStr: "[010-200,0,100]"},
+			want: append([]string{"0"}, func() (v []string) {
+				for i := 10; i <= 200; i++ {
+					v = append(v, fmt.Sprintf("%03d", i))
+				}
+				return v
+			}()...),
+		},
+		{
 			name:    "Two dashes",
 			args:    args{rangeStr: "[0--]"},
 			want:    []string{},
@@ -465,4 +483,35 @@ func Test_inCompareOrder(t *testing.T) {
 			t.Errorf("inCompareOrder(%q) = %v, want %v", tt.pattern, got, tt.want)
 		}
 	}
+}
+
+// FuzzExpand checks Expand agrees with expandAppend, and yields each name
+// once for a single range. Adjacent ranges can legitimately repeat a name:
+// [0-11][0-10] makes 110 twice.
+func FuzzExpand(f *testing.F) {
+	for _, s := range []string{"n[01,1,01]", "[010-200,0,100]", "r[1-2]n[01-10/3]", "x[1-3,2-5]y", "n[001-010,1-10]"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, pattern string) {
+		seen := map[string]bool{}
+		var got []string
+		err := Expand(pattern, func(s string) error {
+			if seen[s] && strings.Count(pattern, "[") == 1 {
+				t.Fatalf("Expand(%q) repeats %q", pattern, s)
+			}
+			seen[s] = true
+			got = append(got, s)
+			if len(got) > 1<<16 {
+				return errors.New("big")
+			}
+			return nil
+		})
+		if err != nil {
+			return
+		}
+		app, _, err := expandAppend(nil, pattern, MaxNodes)
+		if err != nil || !slices.Equal(app, got) {
+			t.Fatalf("expandAppend(%q) = %q, %v; Expand %q", pattern, app, err, got)
+		}
+	})
 }

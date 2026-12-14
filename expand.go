@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// MaxNodes limits how many nodes one pattern may expand to, so a typo like
-// node[0-70000000000] fails instead of exhausting memory.
+// MaxNodes limits how many nodes one pattern, or one Parse, may expand to,
+// so a typo like node[0-70000000000] fails instead of exhausting memory.
 var MaxNodes = 1 << 24
 
 // SplitOnComma will split the input string on commas except for when within square brackets.
@@ -77,10 +77,11 @@ func Expand(pattern string, iter func(s string) error) error {
 	return nil
 }
 
-// expandAppend appends the expansion of pattern to acc. All the new names
-// share one backing string, so the expansion costs two allocations plus any
-// growth of acc. sorted reports whether the new names are in Compare order.
-func expandAppend(acc []string, pattern string) (_ []string, sorted bool, err error) {
+// expandAppend appends the expansion of pattern to acc, failing with
+// errLimit if it has more than limit names. All the new names share one
+// backing string, so the expansion costs two allocations plus any growth of
+// acc. sorted reports whether the new names are in Compare order.
+func expandAppend(acc []string, pattern string, limit int) (_ []string, sorted bool, err error) {
 	ranges, err := splitInput(pattern)
 	if err != nil {
 		return acc, false, err
@@ -89,6 +90,9 @@ func expandAppend(acc []string, pattern string) (_ []string, sorted bool, err er
 	count, err := expansionSize(pattern, ranges)
 	if err != nil {
 		return acc, false, err
+	}
+	if count > limit {
+		return acc, false, errLimit
 	}
 	size := 0
 	for _, r := range ranges {
@@ -321,19 +325,23 @@ func parseRange(rangeStr string) ([]string, error) {
 		}
 	}
 
-	// Sort numerically and deduplicate on the integer value before formatting,
-	// avoiding the need to re-parse formatted strings.
-	slices.SortStableFunc(values, func(a, b value) int {
-		return cmp.Compare(a.v, b.v)
+	// Sort numerically and deduplicate on the integer value and padding
+	// before formatting, avoiding the need to re-parse formatted strings.
+	// Padding no wider than the number formats the same as none.
+	var num [20]byte
+	for i, val := range values {
+		if val.padding > 0 && val.padding <= len(strconv.AppendUint(num[:0], val.v, 10)) {
+			values[i].padding = 0
+		}
+	}
+	slices.SortFunc(values, func(a, b value) int {
+		return cmp.Or(cmp.Compare(a.v, b.v), cmp.Compare(a.padding, b.padding))
 	})
-	values = slices.CompactFunc(values, func(a, b value) bool {
-		return a.v == b.v && a.padding == b.padding
-	})
+	values = slices.Compact(values)
 
 	// Format the deduplicated values, padding once per value.
 	// All values share one backing string.
 	var b strings.Builder
-	var num [20]byte
 	if len(values) > 0 {
 		last := values[len(values)-1]
 		b.Grow(len(values) * max(len(strconv.AppendUint(num[:0], last.v, 10)), last.padding))
